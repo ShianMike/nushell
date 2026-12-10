@@ -1,5 +1,7 @@
 use nu_color_config::StyleComputer;
 
+use ansitok::{ElementKind, parse_ansi};
+
 use tabled::{
     grid::{
         ansi::{ANSIBuf, ANSIStr},
@@ -138,14 +140,19 @@ pub fn make_cell(text: String) -> Text<String> {
 
 /// Counts the Lam-Alef ligatures in `text`: every Lam directly followed by
 /// one of the Alef variants, in the text a terminal draws. Invisible escape
-/// payloads, such as an OSC8 hyperlink URL, hold no ligature a terminal
-/// shows, so they are stripped first.
+/// payloads hold no ligature a terminal shows, and an escape also ends the
+/// run of text a terminal shapes, so pairs are counted per visible run.
 pub fn count_lam_alef_pairs(text: &str) -> usize {
-    let visible = nu_utils::strip_ansi_unlikely(text);
+    parse_ansi(text)
+        .filter(|element| element.kind() == ElementKind::Text)
+        .map(|element| count_lam_alef_pairs_in_run(&text[element.range()]))
+        .sum()
+}
 
+fn count_lam_alef_pairs_in_run(text: &str) -> usize {
     let mut count = 0;
     let mut is_prev_lam = false;
-    for c in visible.chars() {
+    for c in text.chars() {
         if is_prev_lam && ALEF.contains(&c) {
             count += 1;
         }
@@ -280,8 +287,14 @@ mod tests {
         assert_eq!(count_lam_alef_pairs(linked), 0);
         assert_eq!(make_cell(String::from(linked)).width(), 5);
 
-        // A ligature across a zero-width color reset is still drawn.
-        let colored = "لا\u{1b}[0m";
+        // An escape ends the run a terminal shapes, so no pair reaches across
+        // one: here a reset sits between the Lam and the Alef.
+        let split = "\u{644}\u{1b}[0m\u{627}";
+        assert_eq!(count_lam_alef_pairs(split), 0);
+        assert_eq!(make_cell(String::from(split)).width(), 2);
+
+        // A ligature inside one colored run is still drawn.
+        let colored = "\u{1b}[31m\u{644}\u{627}\u{1b}[0m";
         assert_eq!(count_lam_alef_pairs(colored), 1);
     }
 }
