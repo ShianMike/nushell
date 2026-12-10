@@ -106,13 +106,14 @@ const LAM: char = 'ل';
 /// The Alef variants a terminal fuses a Lam into.
 const ALEF: [char; 4] = ['آ', 'أ', 'إ', 'ا'];
 
-/// The width a terminal draws `text` with.
-///
-/// `string_width` measures an Arabic Lam-Alef ligature as a single column,
-/// while a terminal draws it over two columns, one per character (see
-/// [`make_cell`]).
+/// The width a terminal draws `text` with: the widest of its lines, with a
+/// Lam-Alef ligature counting the two columns a terminal draws it over
+/// (see [`make_cell`]).
 pub fn string_display_width(text: &str) -> usize {
-    string_width(text) + count_lam_alef_pairs(text)
+    text.lines()
+        .map(|line| string_width(line) + count_lam_alef_pairs(line))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Creates a table cell out of `text`, reserving the width a terminal draws
@@ -136,11 +137,15 @@ pub fn make_cell(text: String) -> Text<String> {
 }
 
 /// Counts the Lam-Alef ligatures in `text`: every Lam directly followed by
-/// one of the Alef variants.
+/// one of the Alef variants, in the text a terminal draws. Invisible escape
+/// payloads, such as an OSC8 hyperlink URL, hold no ligature a terminal
+/// shows, so they are stripped first.
 pub fn count_lam_alef_pairs(text: &str) -> usize {
+    let visible = nu_utils::strip_ansi_unlikely(text);
+
     let mut count = 0;
     let mut is_prev_lam = false;
-    for c in text.chars() {
+    for c in visible.chars() {
         if is_prev_lam && ALEF.contains(&c) {
             count += 1;
         }
@@ -259,5 +264,24 @@ mod tests {
         assert_eq!(make_cell(String::from("ل ا")).width(), 3);
         // Multiline cells keep the plain measure.
         assert_eq!(make_cell(String::from("لا\nab")).width(), 2);
+    }
+
+    #[test]
+    fn display_width_takes_the_widest_line() {
+        assert_eq!(string_display_width("لا"), 2);
+        assert_eq!(string_display_width("لا\nab"), 2);
+        assert_eq!(string_display_width("ab\nلا"), 2);
+        assert_eq!(string_display_width(""), 0);
+    }
+
+    #[test]
+    fn invisible_ansi_payloads_hold_no_ligature() {
+        let linked = "\u{1b}]8;;https://example.com/لا\u{1b}\\label\u{1b}]8;;\u{1b}\\";
+        assert_eq!(count_lam_alef_pairs(linked), 0);
+        assert_eq!(make_cell(String::from(linked)).width(), 5);
+
+        // A ligature across a zero-width color reset is still drawn.
+        let colored = "لا\u{1b}[0m";
+        assert_eq!(count_lam_alef_pairs(colored), 1);
     }
 }

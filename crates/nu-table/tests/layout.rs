@@ -428,10 +428,10 @@ impl<'a> Drawn<'a> {
         nested
     }
 
-    /// A line whose column borders do not line up with the top border. Only
+    /// The lines whose column borders do not line up with the top border. Only
     /// a table without nested tables is checked: their borders split cells too.
-    fn misaligned_line(&self) -> Option<&'a str> {
-        self.lines[1..].iter().copied().find(|line| {
+    fn misaligned_lines(&self) -> impl Iterator<Item = &str> + '_ {
+        self.lines[1..].iter().copied().filter(|line| {
             let separator = match line.chars().next() {
                 Some('├') => '┼',
                 Some('╰') => '┴',
@@ -490,20 +490,19 @@ fn check_layout(
     let out = out?;
     let drawn = Drawn::parse(out);
 
-    if let Some(line) = out.lines().find(|line| display_width(line) > width) {
-        // Without borders there is nothing to compare the columns of a
-        // rewritten ligature cell against; a cell that fits cannot overflow,
-        // so a ligature line is known to come from a trim.
-        let excused = match (drawn.as_ref(), spec) {
-            (Some(drawn), Some(spec)) => {
-                only_trimmed_ligatures_misalign(line, drawn, &spec.natural)
-            }
-            _ => count_lam_alef_pairs(line) > 0,
-        };
-        if !excused {
-            let line_width = display_width(line);
-            report.push("fits", case, format!("line is {line_width} wide: {line}"));
-        }
+    // Without borders there is nothing to compare the columns of a
+    // rewritten ligature cell against; a cell that fits cannot overflow,
+    // so a ligature line is known to come from a trim.
+    let excused = |line: &str| match (drawn.as_ref(), spec) {
+        (Some(drawn), Some(spec)) => only_trimmed_ligatures_misalign(line, drawn, &spec.natural),
+        _ => count_lam_alef_pairs(line) > 0,
+    };
+    if let Some(line) = out
+        .lines()
+        .find(|line| display_width(line) > width && !excused(line))
+    {
+        let line_width = display_width(line);
+        report.push("fits", case, format!("line is {line_width} wide: {line}"));
     }
 
     let count = |line: &str, c: char| line.chars().filter(|&x| x == c).count();
@@ -521,12 +520,10 @@ fn check_layout(
     };
 
     let top_width = display_width(drawn.lines[0]);
-    if let Some(line) = drawn
-        .lines
-        .iter()
-        .find(|line| display_width(line) != top_width)
-        && !only_trimmed_ligatures_misalign(line, &drawn, &spec.natural)
-    {
+    if let Some(line) = drawn.lines.iter().find(|line| {
+        display_width(line) != top_width
+            && !only_trimmed_ligatures_misalign(line, &drawn, &spec.natural)
+    }) {
         let line_width = display_width(line);
         let text = format!("line is {line_width} wide, top border {top_width}: {line}");
         report.push("aligned", case, text);
@@ -539,8 +536,9 @@ fn check_layout(
         vec![false; drawn.widths.len()]
     };
     if !nested.contains(&true)
-        && let Some(line) = drawn.misaligned_line()
-        && !only_trimmed_ligatures_misalign(line, &drawn, &spec.natural)
+        && let Some(line) = drawn
+            .misaligned_lines()
+            .find(|line| !only_trimmed_ligatures_misalign(line, &drawn, &spec.natural))
     {
         let text = format!("column borders do not line up with the top border: {line}");
         report.push("junctions", case, text);
