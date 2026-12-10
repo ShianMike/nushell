@@ -446,10 +446,11 @@ impl<'a> Drawn<'a> {
     }
 }
 
-/// Whether every misaligned cell of `line` holds a Lam-Alef ligature that a
-/// trim rewrote: a wrapped or cut cell is rebuilt from its plain text and so
-/// loses the column the renderer reserves for the ligature (see `make_cell`),
-/// drifting its borders. Columns at their natural width must still line up.
+/// Whether every misaligned cell of `line` is a Lam-Alef ligature that a trim
+/// rewrote, drifting by exactly the width of its ligatures: a wrapped or cut
+/// cell is rebuilt from its plain text and so loses the column the renderer
+/// reserves per ligature (see `make_cell`). Columns at their natural width
+/// must still line up, and so must any other drift.
 fn only_trimmed_ligatures_misalign(line: &str, drawn: &Drawn<'_>, natural: &[usize]) -> bool {
     let separator = match line.chars().next() {
         Some('├') => '┼',
@@ -462,16 +463,17 @@ fn only_trimmed_ligatures_misalign(line: &str, drawn: &Drawn<'_>, natural: &[usi
         let Some(&width) = drawn.widths.get(col) else {
             return false;
         };
-        let misaligned = display_width(cell) != width;
-        let shrunk = natural.get(col).is_some_and(|&natural| width < natural);
-        let ligature = count_lam_alef_pairs(cell) > 0;
+        let cell_width = display_width(cell);
+        if cell_width == width {
+            continue;
+        }
 
-        if misaligned && !(ligature && shrunk) {
+        let ligatures = count_lam_alef_pairs(cell);
+        let shrunk = natural.get(col).is_some_and(|&natural| width < natural);
+        if !shrunk || ligatures == 0 || cell_width != width + ligatures {
             return false;
         }
-        if ligature && shrunk {
-            trimmed = true;
-        }
+        trimmed = true;
     }
 
     trimmed
@@ -492,10 +494,10 @@ fn check_layout(
 
     // Without borders there is nothing to compare the columns of a
     // rewritten ligature cell against; a cell that fits cannot overflow,
-    // so a ligature line is known to come from a trim.
+    // and a rewritten one drifts by no more than its ligatures.
     let excused = |line: &str| match (drawn.as_ref(), spec) {
         (Some(drawn), Some(spec)) => only_trimmed_ligatures_misalign(line, drawn, &spec.natural),
-        _ => count_lam_alef_pairs(line) > 0,
+        _ => display_width(line).saturating_sub(width) <= count_lam_alef_pairs(line),
     };
     if let Some(line) = out
         .lines()
